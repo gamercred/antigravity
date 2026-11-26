@@ -21,6 +21,7 @@ namespace DriverUtility
         private string _sizeText;
         private string _status;
         private Brush _statusBrush;
+        private Brush _statusBackground;
 
         public string Id { get; set; }
         public string Name { get; set; }
@@ -95,6 +96,19 @@ namespace DriverUtility
                 {
                     _statusBrush = value;
                     OnPropertyChanged("StatusBrush");
+                }
+            }
+        }
+
+        public Brush StatusBackground
+        {
+            get { return _statusBackground ?? Brushes.Transparent; }
+            set
+            {
+                if (_statusBackground != value)
+                {
+                    _statusBackground = value;
+                    OnPropertyChanged("StatusBackground");
                 }
             }
         }

@@ -30,6 +30,7 @@ namespace DriverUtility
 
                     dynamic session = Activator.CreateInstance(sessionType);
                     dynamic searcher = session.CreateUpdateSearcher();
+                    searcher.Online = true;
                     dynamic searchResult = searcher.Search("IsInstalled=0 and Type='Driver'");
 
                     int count = (int)searchResult.Updates.Count;
@@ -80,7 +81,9 @@ namespace DriverUtility
                 {
                     match = items.FirstOrDefault(x =>
                         !string.IsNullOrWhiteSpace(x.HardwareId) &&
-                        x.HardwareId.IndexOf(upd.HardwareId, StringComparison.OrdinalIgnoreCase) >= 0);
+                        (x.HardwareId.IndexOf(upd.HardwareId, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                         upd.HardwareId.IndexOf(x.HardwareId, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                         ShareSameVendorDevice(x.HardwareId, upd.HardwareId)));
                 }
 
                 if (match == null && !string.IsNullOrWhiteSpace(upd.DriverModel))
@@ -166,6 +169,23 @@ namespace DriverUtility
                     return false;
                 }
             });
+        }
+
+        private static bool ShareSameVendorDevice(string hwId1, string hwId2)
+        {
+            string k1 = ExtractVenDev(hwId1);
+            string k2 = ExtractVenDev(hwId2);
+            return !string.IsNullOrEmpty(k1) && k1.Equals(k2, StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static string ExtractVenDev(string hwId)
+        {
+            if (string.IsNullOrEmpty(hwId)) return "";
+            var m = System.Text.RegularExpressions.Regex.Match(
+                hwId,
+                @"(VEN_[0-9A-Fa-f]{4}&DEV_[0-9A-Fa-f]{4}|VID_[0-9A-Fa-f]{4}&PID_[0-9A-Fa-f]{4})",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            return m.Success ? m.Value : "";
         }
 
         private static string SafeDynStr(dynamic obj, string prop)
