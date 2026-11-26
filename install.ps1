@@ -1,9 +1,16 @@
 $ErrorActionPreference = "Stop"
 
-$sourceExe = Join-Path $PSScriptRoot "dist\DriverPulse.exe"
-if (-not (Test-Path $sourceExe)) {
+$sameDirExe = Join-Path $PSScriptRoot "DriverPulse.exe"
+$distDirExe = Join-Path $PSScriptRoot "dist\DriverPulse.exe"
+
+if (Test-Path $sameDirExe) {
+    $sourceExe = $sameDirExe
+} elseif (Test-Path $distDirExe) {
+    $sourceExe = $distDirExe
+} else {
     Write-Host "Building DriverPulse.exe first..." -ForegroundColor Yellow
     & (Join-Path $PSScriptRoot "build.ps1")
+    $sourceExe = $distDirExe
 }
 
 $installDir = Join-Path $env:LOCALAPPDATA "DriverPulse"
