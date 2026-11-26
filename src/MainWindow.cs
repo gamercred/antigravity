@@ -36,21 +36,30 @@ namespace DriverUtility
         private static readonly Brush PillGrayFg = FreezeBrush("#475569");
 
         private ObservableCollection<DriverItem> _items;
+        private ObservableCollection<SpecGroup> _specGroups;
         private SystemSummary _summary;
         private TextBlock _brandText;
         private TextBlock _subTitleText;
         private TextBlock _footerStatusText;
         private CheckBox _selectAllBox;
+        private TextBlock _selectAllLabel;
         private Button _updateBtn;
+        private Button _copySpecsBtn;
         private Button _rescanBtn;
         private Button _adminBtn;
+        private Button _driversTabBtn;
+        private Button _specsTabBtn;
+        private Border _colHeaderBorder;
+        private ScrollViewer _driversScroll;
+        private ScrollViewer _specsScroll;
         private ProgressBar _progressBar;
         private bool _isUpdatingSelectAll;
         private bool _isBusy;
+        private bool _showingSpecs;
 
         public MainWindow()
         {
-            Title = "Driver Utility";
+            Title = "DriverPulse";
             Width = 820;
             Height = 620;
             MinWidth = 680;
@@ -63,6 +72,7 @@ namespace DriverUtility
             ShowInTaskbar = true;
 
             _items = new ObservableCollection<DriverItem>();
+            _specGroups = new ObservableCollection<SpecGroup>();
             BuildUi();
 
             Loaded += async (s, e) => await RunScanAsync();
@@ -150,7 +160,7 @@ namespace DriverUtility
 
             _brandText = new TextBlock
             {
-                Text = "Driver Utility",
+                Text = "DriverPulse",
                 FontFamily = new FontFamily("Segoe UI"),
                 FontSize = 18,
                 FontWeight = FontWeights.SemiBold,
@@ -180,6 +190,28 @@ namespace DriverUtility
                 HorizontalAlignment = HorizontalAlignment.Right,
                 VerticalAlignment = VerticalAlignment.Center
             };
+
+            // Segmented tab switcher: Drivers | PC Specs
+            var tabBar = new Border
+            {
+                Background = PillGrayBg,
+                CornerRadius = new CornerRadius(7),
+                Padding = new Thickness(3),
+                Margin = new Thickness(0, 0, 10, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            var tabStack = new StackPanel { Orientation = Orientation.Horizontal };
+            _driversTabBtn = CreatePillButton("Drivers", SurfaceWhite, TextPrimary);
+            _driversTabBtn.Margin = new Thickness(0, 0, 2, 0);
+            _driversTabBtn.Click += (s, e) => SwitchTab(false);
+
+            _specsTabBtn = CreatePillButton("PC Specs", Brushes.Transparent, TextSecondary);
+            _specsTabBtn.Click += (s, e) => SwitchTab(true);
+
+            tabStack.Children.Add(_driversTabBtn);
+            tabStack.Children.Add(_specsTabBtn);
+            tabBar.Child = tabStack;
+            headerControls.Children.Add(tabBar);
 
             bool isAdmin = IsRunningAsAdmin();
             _adminBtn = CreatePillButton(
@@ -218,7 +250,7 @@ namespace DriverUtility
             rootGrid.Children.Add(headerBorder);
 
             // 2. Column Header Bar
-            var colHeaderBorder = new Border
+            _colHeaderBorder = new Border
             {
                 Background = SurfaceMuted,
                 BorderBrush = BorderSubtle,
@@ -232,12 +264,12 @@ namespace DriverUtility
             colHeaderGrid.Children.Add(CreateColHeader("SIZE", 4));
             colHeaderGrid.Children.Add(CreateColHeader("STATUS", 5));
 
-            colHeaderBorder.Child = colHeaderGrid;
-            Grid.SetRow(colHeaderBorder, 1);
-            rootGrid.Children.Add(colHeaderBorder);
+            _colHeaderBorder.Child = colHeaderGrid;
+            Grid.SetRow(_colHeaderBorder, 1);
+            rootGrid.Children.Add(_colHeaderBorder);
 
-            // 3. Scrollable List
-            var scrollViewer = new ScrollViewer
+            // 3. Scrollable Drivers List
+            _driversScroll = new ScrollViewer
             {
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
@@ -251,9 +283,28 @@ namespace DriverUtility
                 ItemTemplate = CreateDriverRowTemplate()
             };
 
-            scrollViewer.Content = itemsControl;
-            Grid.SetRow(scrollViewer, 2);
-            rootGrid.Children.Add(scrollViewer);
+            _driversScroll.Content = itemsControl;
+            Grid.SetRow(_driversScroll, 2);
+            rootGrid.Children.Add(_driversScroll);
+
+            // 3b. Scrollable PC Specs View (hidden initially)
+            _specsScroll = new ScrollViewer
+            {
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                Background = SurfaceMuted,
+                Padding = new Thickness(24, 16, 20, 16),
+                Visibility = Visibility.Collapsed
+            };
+            var specsControl = new ItemsControl
+            {
+                ItemsSource = _specGroups,
+                ItemTemplate = CreateSpecGroupTemplate()
+            };
+            _specsScroll.Content = specsControl;
+            Grid.SetRow(_specsScroll, 1);
+            Grid.SetRowSpan(_specsScroll, 2);
+            rootGrid.Children.Add(_specsScroll);
 
             // 4. Thin Progress Bar
             _progressBar = new ProgressBar
@@ -295,7 +346,7 @@ namespace DriverUtility
             };
             _selectAllBox.Click += SelectAllBox_Click;
 
-            var selectAllLabel = new TextBlock
+            _selectAllLabel = new TextBlock
             {
                 Text = "Select All",
                 Foreground = TextPrimary,
@@ -306,7 +357,7 @@ namespace DriverUtility
                 Margin = new Thickness(10, 0, 16, 0),
                 Cursor = Cursors.Hand
             };
-            selectAllLabel.MouseLeftButtonDown += (s, e) =>
+            _selectAllLabel.MouseLeftButtonDown += (s, e) =>
             {
                 _selectAllBox.IsChecked = !(_selectAllBox.IsChecked == true);
                 SelectAllBox_Click(_selectAllBox, null);
@@ -322,7 +373,7 @@ namespace DriverUtility
             };
 
             leftFooter.Children.Add(_selectAllBox);
-            leftFooter.Children.Add(selectAllLabel);
+            leftFooter.Children.Add(_selectAllLabel);
             leftFooter.Children.Add(_footerStatusText);
 
             _updateBtn = CreatePrimaryActionButton("Update Drivers");
@@ -330,8 +381,15 @@ namespace DriverUtility
             _updateBtn.VerticalAlignment = VerticalAlignment.Center;
             _updateBtn.Click += async (s, e) => await UpdateSelectedAsync();
 
+            _copySpecsBtn = CreatePrimaryActionButton("Copy Specs");
+            _copySpecsBtn.HorizontalAlignment = HorizontalAlignment.Right;
+            _copySpecsBtn.VerticalAlignment = VerticalAlignment.Center;
+            _copySpecsBtn.Visibility = Visibility.Collapsed;
+            _copySpecsBtn.Click += CopySpecsBtn_Click;
+
             footerGrid.Children.Add(leftFooter);
             footerGrid.Children.Add(_updateBtn);
+            footerGrid.Children.Add(_copySpecsBtn);
 
             footerBorder.Child = footerGrid;
             Grid.SetRow(footerBorder, 4);
@@ -490,6 +548,122 @@ namespace DriverUtility
             borderFactory.AppendChild(gridFactory);
             template.VisualTree = borderFactory;
             return template;
+        }
+
+        private DataTemplate CreateSpecGroupTemplate()
+        {
+            var groupTemplate = new DataTemplate(typeof(SpecGroup));
+
+            var cardFactory = new FrameworkElementFactory(typeof(Border));
+            cardFactory.SetValue(Border.BackgroundProperty, SurfaceWhite);
+            cardFactory.SetValue(Border.BorderBrushProperty, BorderSubtle);
+            cardFactory.SetValue(Border.BorderThicknessProperty, new Thickness(1));
+            cardFactory.SetValue(Border.CornerRadiusProperty, new CornerRadius(8));
+            cardFactory.SetValue(Border.PaddingProperty, new Thickness(16, 12, 16, 12));
+            cardFactory.SetValue(Border.MarginProperty, new Thickness(0, 0, 0, 12));
+
+            var stack = new FrameworkElementFactory(typeof(StackPanel));
+
+            var titleTb = new FrameworkElementFactory(typeof(TextBlock));
+            titleTb.SetBinding(TextBlock.TextProperty, new Binding("Title"));
+            titleTb.SetValue(TextBlock.FontFamilyProperty, new FontFamily("Segoe UI"));
+            titleTb.SetValue(TextBlock.FontSizeProperty, 13.0);
+            titleTb.SetValue(TextBlock.FontWeightProperty, FontWeights.SemiBold);
+            titleTb.SetValue(TextBlock.ForegroundProperty, AccentBlue);
+            titleTb.SetValue(TextBlock.MarginProperty, new Thickness(0, 0, 0, 8));
+            stack.AppendChild(titleTb);
+
+            var itemsList = new FrameworkElementFactory(typeof(ItemsControl));
+            itemsList.SetBinding(ItemsControl.ItemsSourceProperty, new Binding("Items"));
+
+            var itemTemplate = new DataTemplate(typeof(SpecItem));
+            var rowGrid = new FrameworkElementFactory(typeof(Grid));
+            rowGrid.SetValue(Grid.MarginProperty, new Thickness(0, 3, 0, 3));
+
+            var c0 = new FrameworkElementFactory(typeof(ColumnDefinition));
+            c0.SetValue(ColumnDefinition.WidthProperty, new GridLength(145));
+            var c1 = new FrameworkElementFactory(typeof(ColumnDefinition));
+            c1.SetValue(ColumnDefinition.WidthProperty, new GridLength(1, GridUnitType.Star));
+            rowGrid.AppendChild(c0);
+            rowGrid.AppendChild(c1);
+
+            var lbl = new FrameworkElementFactory(typeof(TextBlock));
+            lbl.SetBinding(TextBlock.TextProperty, new Binding("Label"));
+            lbl.SetValue(TextBlock.FontFamilyProperty, new FontFamily("Segoe UI"));
+            lbl.SetValue(TextBlock.FontSizeProperty, 12.0);
+            lbl.SetValue(TextBlock.ForegroundProperty, TextSecondary);
+            lbl.SetValue(Grid.ColumnProperty, 0);
+
+            var val = new FrameworkElementFactory(typeof(TextBlock));
+            val.SetBinding(TextBlock.TextProperty, new Binding("Value"));
+            val.SetValue(TextBlock.FontFamilyProperty, new FontFamily("Segoe UI"));
+            val.SetValue(TextBlock.FontSizeProperty, 12.5);
+            val.SetValue(TextBlock.FontWeightProperty, FontWeights.Medium);
+            val.SetValue(TextBlock.ForegroundProperty, TextPrimary);
+            val.SetValue(TextBlock.TextWrappingProperty, TextWrapping.Wrap);
+            val.SetValue(Grid.ColumnProperty, 1);
+
+            rowGrid.AppendChild(lbl);
+            rowGrid.AppendChild(val);
+            itemTemplate.VisualTree = rowGrid;
+
+            itemsList.SetValue(ItemsControl.ItemTemplateProperty, itemTemplate);
+            stack.AppendChild(itemsList);
+            cardFactory.AppendChild(stack);
+            groupTemplate.VisualTree = cardFactory;
+            return groupTemplate;
+        }
+
+        private void SwitchTab(bool showSpecs)
+        {
+            _showingSpecs = showSpecs;
+
+            _colHeaderBorder.Visibility = showSpecs ? Visibility.Collapsed : Visibility.Visible;
+            _driversScroll.Visibility = showSpecs ? Visibility.Collapsed : Visibility.Visible;
+            _specsScroll.Visibility = showSpecs ? Visibility.Visible : Visibility.Collapsed;
+
+            _selectAllBox.Visibility = showSpecs ? Visibility.Collapsed : Visibility.Visible;
+            _selectAllLabel.Visibility = showSpecs ? Visibility.Collapsed : Visibility.Visible;
+            _updateBtn.Visibility = showSpecs ? Visibility.Collapsed : Visibility.Visible;
+            _copySpecsBtn.Visibility = showSpecs ? Visibility.Visible : Visibility.Collapsed;
+
+            UpdatePillButtonVisual(_driversTabBtn, !showSpecs ? SurfaceWhite : Brushes.Transparent, !showSpecs ? TextPrimary : TextSecondary);
+            UpdatePillButtonVisual(_specsTabBtn, showSpecs ? SurfaceWhite : Brushes.Transparent, showSpecs ? TextPrimary : TextSecondary);
+
+            if (showSpecs)
+            {
+                _footerStatusText.Text = string.Format("{0} hardware categories", _specGroups.Count);
+            }
+        }
+
+        private void UpdatePillButtonVisual(Button btn, Brush bg, Brush fg)
+        {
+            btn.Foreground = fg;
+            btn.ApplyTemplate();
+            var bdr = btn.Template.FindName("PillBorder", btn) as Border;
+            if (bdr != null) bdr.Background = bg;
+        }
+
+        private void CopySpecsBtn_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                var sb = new System.Text.StringBuilder();
+                sb.AppendLine("DriverPulse - PC Hardware Specs");
+                sb.AppendLine(new string('=', 40));
+                foreach (var g in _specGroups)
+                {
+                    sb.AppendLine();
+                    sb.AppendLine("[" + g.Title + "]");
+                    foreach (var it in g.Items)
+                    {
+                        sb.AppendLine(string.Format("{0}: {1}", it.Label, it.Value));
+                    }
+                }
+                Clipboard.SetText(sb.ToString());
+                _footerStatusText.Text = "PC specs copied to clipboard.";
+            }
+            catch { }
         }
 
         private ControlTemplate CreateModernCheckBoxTemplate()
@@ -669,17 +843,25 @@ namespace DriverUtility
             _subTitleText.Text = "Scanning PC hardware...";
             _footerStatusText.Text = "Scanning devices...";
             _items.Clear();
+            _specGroups.Clear();
 
             try
             {
                 _summary = await Task.Run(() => HardwareScanner.GetSystemSummary());
-                _brandText.Text = string.IsNullOrWhiteSpace(_summary.SystemBrand) || _summary.SystemBrand == "PC"
-                    ? "Driver Utility"
-                    : _summary.SystemBrand + " Driver Utility";
-                _subTitleText.Text = string.Format("{0} • {1} • Checking Windows Update...",
-                    _summary.MotherboardModel, _summary.OsName);
+                _brandText.Text = "DriverPulse";
+                _subTitleText.Text = string.Format("{0} {1} • {2} • Checking Windows Update...",
+                    _summary.SystemBrand, _summary.MotherboardModel, _summary.OsName);
 
-                var scanned = await Task.Run(() => HardwareScanner.ScanHardwareDrivers(_summary));
+                var specsTask = Task.Run(() => HardwareScanner.GetFullPcSpecs());
+                var scannedTask = Task.Run(() => HardwareScanner.ScanHardwareDrivers(_summary));
+                await Task.WhenAll(specsTask, scannedTask);
+
+                foreach (var g in specsTask.Result)
+                {
+                    _specGroups.Add(g);
+                }
+
+                var scanned = scannedTask.Result;
                 foreach (var item in scanned)
                 {
                     item.SizeText = "--";
@@ -699,8 +881,8 @@ namespace DriverUtility
 
                 int wuCount = _items.Count(x => x.HasWindowsUpdate);
                 int missingCount = _items.Count(x => x.IsMissingDriver);
-                _subTitleText.Text = string.Format("{0} • {1} • BIOS {2}",
-                    _summary.MotherboardModel, _summary.OsName, _summary.BiosVersion);
+                _subTitleText.Text = string.Format("{0} {1} • {2} • BIOS {3}",
+                    _summary.SystemBrand, _summary.MotherboardModel, _summary.OsName, _summary.BiosVersion);
 
                 if (wuCount > 0)
                 {
@@ -738,14 +920,14 @@ namespace DriverUtility
             if (selected.Count == 0)
             {
                 MessageBox.Show("Select at least one driver to update.",
-                    "Driver Utility", MessageBoxButton.OK, MessageBoxImage.Information);
+                    "DriverPulse", MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
 
             if (!IsRunningAsAdmin())
             {
                 var res = MessageBox.Show(
-                    "Installing drivers on Windows requires Administrator privileges.\n\nRestart Driver Utility as Administrator now?",
+                    "Installing drivers on Windows requires Administrator privileges.\n\nRestart DriverPulse as Administrator now?",
                     "Administrator Permission Required",
                     MessageBoxButton.YesNo,
                     MessageBoxImage.Question);

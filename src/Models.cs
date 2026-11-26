@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Windows.Media;
 
@@ -12,6 +13,23 @@ namespace DriverUtility
         public string MotherboardModel { get; set; }
         public string BiosVersion { get; set; }
         public string SystemBrand { get; set; }
+    }
+
+    public class SpecItem
+    {
+        public string Label { get; set; }
+        public string Value { get; set; }
+    }
+
+    public class SpecGroup
+    {
+        public string Title { get; set; }
+        public List<SpecItem> Items { get; set; }
+
+        public SpecGroup()
+        {
+            Items = new List<SpecItem>();
+        }
     }
 
     public class DriverItem : INotifyPropertyChanged

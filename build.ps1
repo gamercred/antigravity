@@ -3,7 +3,7 @@ $ErrorActionPreference = "Stop"
 $csc = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 $wpfDir = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\WPF"
 $outDir = Join-Path $PSScriptRoot "dist"
-$outExe = Join-Path $outDir "DriverUtility.exe"
+$outExe = Join-Path $outDir "DriverPulse.exe"
 
 if (-not (Test-Path $outDir)) {
     New-Item -ItemType Directory -Path $outDir | Out-Null

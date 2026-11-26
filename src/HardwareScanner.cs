@@ -386,5 +386,230 @@ namespace DriverUtility
         {
             return val == null ? "" : val.ToString();
         }
+
+        public static List<SpecGroup> GetFullPcSpecs()
+        {
+            var groups = new List<SpecGroup>();
+
+            // 1. Processor
+            var cpuGroup = new SpecGroup { Title = "Processor (CPU)" };
+            try
+            {
+                using (var searcher = new ManagementObjectSearcher(
+                    "SELECT Name, NumberOfCores, NumberOfLogicalProcessors, MaxClockSpeed, SocketDesignation FROM Win32_Processor"))
+                {
+                    foreach (ManagementObject obj in searcher.Get())
+                    {
+                        cpuGroup.Items.Add(new SpecItem { Label = "Model", Value = SafeStr(obj["Name"]).Trim() });
+                        cpuGroup.Items.Add(new SpecItem
+                        {
+                            Label = "Cores / Threads",
+                            Value = string.Format("{0} Cores / {1} Threads", SafeStr(obj["NumberOfCores"]), SafeStr(obj["NumberOfLogicalProcessors"]))
+                        });
+                        double mhz = 0;
+                        double.TryParse(SafeStr(obj["MaxClockSpeed"]), out mhz);
+                        if (mhz > 0)
+                        {
+                            cpuGroup.Items.Add(new SpecItem { Label = "Max Clock", Value = string.Format("{0:0.00} GHz", mhz / 1000.0) });
+                        }
+                        string socket = SafeStr(obj["SocketDesignation"]).Trim();
+                        if (!string.IsNullOrEmpty(socket))
+                        {
+                            cpuGroup.Items.Add(new SpecItem { Label = "Socket", Value = socket });
+                        }
+                        break;
+                    }
+                }
+            }
+            catch { }
+            if (cpuGroup.Items.Count > 0) groups.Add(cpuGroup);
+
+            // 2. Memory (RAM)
+            var ramGroup = new SpecGroup { Title = "Memory (RAM)" };
+            try
+            {
+                double totalBytes = 0;
+                var sticks = new List<string>();
+                using (var searcher = new ManagementObjectSearcher(
+                    "SELECT Capacity, Speed, Manufacturer, PartNumber, DeviceLocator FROM Win32_PhysicalMemory"))
+                {
+                    foreach (ManagementObject obj in searcher.Get())
+                    {
+                        double cap = 0;
+                        double.TryParse(SafeStr(obj["Capacity"]), out cap);
+                        totalBytes += cap;
+                        double gb = cap / (1024.0 * 1024.0 * 1024.0);
+                        string spd = SafeStr(obj["Speed"]).Trim();
+                        string mfg = SafeStr(obj["Manufacturer"]).Trim();
+                        string loc = SafeStr(obj["DeviceLocator"]).Trim();
+                        sticks.Add(string.Format("{0:0.#} GB @ {1} MHz ({2}{3})",
+                            gb,
+                            string.IsNullOrEmpty(spd) ? "--" : spd,
+                            string.IsNullOrEmpty(mfg) ? "RAM" : mfg,
+                            string.IsNullOrEmpty(loc) ? "" : " • " + loc));
+                    }
+                }
+                if (totalBytes > 0)
+                {
+                    ramGroup.Items.Add(new SpecItem
+                    {
+                        Label = "Total Installed",
+                        Value = string.Format("{0:0.#} GB ({1} module{2})",
+                            totalBytes / (1024.0 * 1024.0 * 1024.0),
+                            sticks.Count,
+                            sticks.Count == 1 ? "" : "s")
+                    });
+                    for (int i = 0; i < sticks.Count; i++)
+                    {
+                        ramGroup.Items.Add(new SpecItem { Label = "Slot " + (i + 1), Value = sticks[i] });
+                    }
+                }
+            }
+            catch { }
+            if (ramGroup.Items.Count > 0) groups.Add(ramGroup);
+
+            // 3. Graphics (GPU)
+            var gpuGroup = new SpecGroup { Title = "Graphics (GPU)" };
+            try
+            {
+                int idx = 1;
+                using (var searcher = new ManagementObjectSearcher(
+                    "SELECT Name, AdapterRAM, DriverVersion, CurrentHorizontalResolution, CurrentVerticalResolution, CurrentRefreshRate FROM Win32_VideoController"))
+                {
+                    foreach (ManagementObject obj in searcher.Get())
+                    {
+                        string name = SafeStr(obj["Name"]).Trim();
+                        if (string.IsNullOrEmpty(name)) continue;
+
+                        double vramBytes = 0;
+                        double.TryParse(SafeStr(obj["AdapterRAM"]), out vramBytes);
+                        string vramStr = vramBytes > 0 ? string.Format("{0:0.##} GB", vramBytes / (1024.0 * 1024.0 * 1024.0)) : "--";
+
+                        string resW = SafeStr(obj["CurrentHorizontalResolution"]);
+                        string resH = SafeStr(obj["CurrentVerticalResolution"]);
+                        string hz = SafeStr(obj["CurrentRefreshRate"]);
+                        string displayInfo = (!string.IsNullOrEmpty(resW) && !string.IsNullOrEmpty(resH))
+                            ? string.Format(" • {0}x{1} @ {2} Hz", resW, resH, string.IsNullOrEmpty(hz) ? "60" : hz)
+                            : "";
+
+                        gpuGroup.Items.Add(new SpecItem
+                        {
+                            Label = "Adapter " + idx++,
+                            Value = string.Format("{0} (VRAM: {1} • Driver {2}{3})",
+                                name, vramStr, SafeStr(obj["DriverVersion"]).Trim(), displayInfo)
+                        });
+                    }
+                }
+            }
+            catch { }
+            if (gpuGroup.Items.Count > 0) groups.Add(gpuGroup);
+
+            // 4. Motherboard & BIOS
+            var moboGroup = new SpecGroup { Title = "Motherboard & BIOS" };
+            try
+            {
+                using (var searcher = new ManagementObjectSearcher("SELECT Manufacturer, Product, Version FROM Win32_BaseBoard"))
+                {
+                    foreach (ManagementObject obj in searcher.Get())
+                    {
+                        moboGroup.Items.Add(new SpecItem { Label = "Manufacturer", Value = SafeStr(obj["Manufacturer"]).Trim() });
+                        moboGroup.Items.Add(new SpecItem { Label = "Model", Value = SafeStr(obj["Product"]).Trim() });
+                        break;
+                    }
+                }
+                using (var searcher = new ManagementObjectSearcher("SELECT SMBIOSBIOSVersion, ReleaseDate, Manufacturer FROM Win32_BIOS"))
+                {
+                    foreach (ManagementObject obj in searcher.Get())
+                    {
+                        moboGroup.Items.Add(new SpecItem
+                        {
+                            Label = "BIOS Version",
+                            Value = string.Format("{0} ({1})", SafeStr(obj["SMBIOSBIOSVersion"]).Trim(), FormatWmiDate(SafeStr(obj["ReleaseDate"])))
+                        });
+                        break;
+                    }
+                }
+            }
+            catch { }
+            if (moboGroup.Items.Count > 0) groups.Add(moboGroup);
+
+            // 5. Storage Drives
+            var diskGroup = new SpecGroup { Title = "Storage Drives" };
+            try
+            {
+                int dIdx = 1;
+                using (var searcher = new ManagementObjectSearcher("SELECT Model, InterfaceType, Size, MediaType FROM Win32_DiskDrive"))
+                {
+                    foreach (ManagementObject obj in searcher.Get())
+                    {
+                        string model = SafeStr(obj["Model"]).Trim();
+                        double sizeBytes = 0;
+                        double.TryParse(SafeStr(obj["Size"]), out sizeBytes);
+                        double gb = sizeBytes / (1000.0 * 1000.0 * 1000.0);
+                        string iface = SafeStr(obj["InterfaceType"]).Trim();
+                        diskGroup.Items.Add(new SpecItem
+                        {
+                            Label = "Drive " + dIdx++,
+                            Value = string.Format("{0} ({1:0.#} GB • {2})", model, gb, string.IsNullOrEmpty(iface) ? "Disk" : iface)
+                        });
+                    }
+                }
+            }
+            catch { }
+            if (diskGroup.Items.Count > 0) groups.Add(diskGroup);
+
+            // 6. Network Adapters
+            var netGroup = new SpecGroup { Title = "Network" };
+            try
+            {
+                using (var searcher = new ManagementObjectSearcher(
+                    "SELECT Name, MACAddress, Speed, PhysicalAdapter FROM Win32_NetworkAdapter WHERE PhysicalAdapter = True"))
+                {
+                    foreach (ManagementObject obj in searcher.Get())
+                    {
+                        string name = SafeStr(obj["Name"]).Trim();
+                        string mac = SafeStr(obj["MACAddress"]).Trim();
+                        double bps = 0;
+                        double.TryParse(SafeStr(obj["Speed"]), out bps);
+                        string speedStr = bps > 0 ? string.Format(" • {0:0} Mbps", bps / 1000000.0) : "";
+                        netGroup.Items.Add(new SpecItem
+                        {
+                            Label = "Adapter",
+                            Value = string.Format("{0}{1}{2}", name, string.IsNullOrEmpty(mac) ? "" : " • MAC " + mac, speedStr)
+                        });
+                    }
+                }
+            }
+            catch { }
+            if (netGroup.Items.Count > 0) groups.Add(netGroup);
+
+            // 7. Operating System
+            var osGroup = new SpecGroup { Title = "Operating System" };
+            try
+            {
+                using (var searcher = new ManagementObjectSearcher(
+                    "SELECT Caption, Version, BuildNumber, OSArchitecture, CSName, LastBootUpTime FROM Win32_OperatingSystem"))
+                {
+                    foreach (ManagementObject obj in searcher.Get())
+                    {
+                        osGroup.Items.Add(new SpecItem { Label = "Edition", Value = SafeStr(obj["Caption"]).Replace("Microsoft ", "").Trim() });
+                        osGroup.Items.Add(new SpecItem
+                        {
+                            Label = "Version / Build",
+                            Value = string.Format("{0} (Build {1}) • {2}",
+                                SafeStr(obj["Version"]).Trim(),
+                                SafeStr(obj["BuildNumber"]).Trim(),
+                                SafeStr(obj["OSArchitecture"]).Trim())
+                        });
+                        osGroup.Items.Add(new SpecItem { Label = "PC Name", Value = SafeStr(obj["CSName"]).Trim() });
+                        break;
+                    }
+                }
+            }
+            catch { }
+            if (osGroup.Items.Count > 0) groups.Add(osGroup);
+
+            return groups;
+        }
     }
 }
